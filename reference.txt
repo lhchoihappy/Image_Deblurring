@@ -1,0 +1,5 @@
+idea and high-level implementation: 
+https://www.datacamp.com/blog/computer-vision-projects
+
+datasets
+https://www.kaggle.com/datasets/jishnuparayilshibu/a-curated-list-of-image-deblurring-datasets
