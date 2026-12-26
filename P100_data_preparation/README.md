@@ -26,3 +26,14 @@ Paths in the manifest are relative to the data directory.
 | Motion | Camera shake in a line | Draw a line, rotate it | 
 | Gaussian | Soft blur | Outer product of two 1D Gaussians | 
 | Disk | Defocus | Filled circle | 
+
+## Algorithm
+1. Reads paired GoPro images
+2. Matches files with the same stem.
+3. Groups scenes to prevent frame leakage.
+4. Assigns each training scene to train or `val`.
+5. Marks official test scenes as test.
+6. Generates synthetic blurred images from `data/raw/sharp_only`.
+7. Creates `data/processed/manifest.json`.
+8. Creates `data/processed/P100_result.json`.
+
