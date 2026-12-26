@@ -9,14 +9,6 @@ def list_images(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXTENSIONS)
 
 
-def list_unsupported(folder: Path) -> list[Path]:
-    if not folder.is_dir():
-        return []
-    return sorted(p for p in folder.iterdir()
-                  if p.is_file() and not p.name.startswith(".")
-                  and p.suffix.lower() not in IMAGE_EXTENSIONS)
-
-
 def pair_by_stem(blur_dir: Path, sharp_dir: Path) -> tuple[list, list[Path]]:
     blur = {p.stem: p for p in list_images(blur_dir)}
     sharp = {p.stem: p for p in list_images(sharp_dir)}

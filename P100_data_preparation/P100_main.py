@@ -11,8 +11,6 @@ from P000_common.io import read_image, write_image, write_json
 
 from . import domain, io
 from .config import P100Config
-from .providers import Aligner, OrbEccAligner
-
 
 def prepare_gopro(cfg: P100Config, warnings: list) -> list[dict]:
     records, unpaired = io.discover_gopro(cfg.data_dir / "raw" / "gopro")
@@ -61,53 +59,13 @@ def prepare_synthetic(cfg: P100Config, warnings: list) -> list[dict]:
     return entries
 
 
-def prepare_phone(cfg: P100Config, aligner: Aligner, warnings: list) -> list[dict]:
-    raw = cfg.data_dir / "raw" / "phone"
-    pairs, unpaired = io.pair_by_stem(raw / "blur", raw / "sharp")
-    warnings += [warning(codes.W_UNPAIRED_FILE, str(p)) for p in unpaired]
-    for folder in (raw / "blur", raw / "sharp"):
-        warnings += [warning(codes.W_UNSUPPORTED_FILE, str(p)) for p in io.list_unsupported(folder)]
-    if not pairs:
-        warnings.append(warning(codes.W_EMPTY_SOURCE, "phone"))
-    out = cfg.data_dir / "processed" / "phone"
-    entries = []
-    for stem, blur_path, sharp_path in pairs:
-        blurred = _shrink(read_image(blur_path), cfg.phone_max_side)
-        sharp = _shrink(read_image(sharp_path), cfg.phone_max_side)
-        if blurred.shape != sharp.shape:
-            warnings.append(warning(codes.W_SIZE_MISMATCH, stem))
-        result = aligner.align(blurred, sharp)
-        if result is None:
-            warnings.append(warning(codes.W_ALIGN_FAILED, stem))
-            continue
-        ok = result.score >= cfg.min_align_score
-        if not ok:
-            warnings.append(warning(codes.W_ALIGN_LOW_CONFIDENCE, f"{stem}: {result.score:.3f}"))
-        write_image(out / "blur" / f"{stem}.png", result.blurred)
-        write_image(out / "sharp" / f"{stem}.png", result.sharp)
-        # 50/50 overlay: double edges reveal misalignment or moving objects
-        write_image(out / "review" / f"{stem}.png", (result.blurred + result.sharp) / 2)
-        entries.append({
-            "id": f"phone/{stem}", "source": "phone", "scene": stem,
-            "split": "real_test" if ok else "review",
-            "blur": _relative(cfg, out / "blur" / f"{stem}.png"),
-            "sharp": _relative(cfg, out / "sharp" / f"{stem}.png"),
-            "align_score": round(result.score, 4),
-        })
-    return entries
-
-
-def run(cfg: P100Config, aligner: Aligner | None = None) -> dict:
-    aligner = aligner or OrbEccAligner()
+def run(cfg: P100Config) -> dict:
     warnings: list = []
-    print("Step 1/4: GoPro pairs")
+    print("Step 1/3: GoPro pairs")
     entries = prepare_gopro(cfg, warnings)
-    print("Step 2/4: synthetic blur")
+    print("Step 2/3: synthetic blur")
     entries += prepare_synthetic(cfg, warnings)
-    print("Step 3/4: phone alignment")
-    entries += prepare_phone(cfg, aligner, warnings)
-
-    print("Step 4/4: manifest and result")
+    print("Step 3/3: manifest and result")
     out = cfg.data_dir / "processed"
     write_json(out / "manifest.json", {"root": "data_dir", "pairs": entries})
     counts: dict[str, int] = {}
@@ -117,7 +75,7 @@ def run(cfg: P100Config, aligner: Aligner | None = None) -> dict:
     params = {k: str(v) if isinstance(v, Path) else v for k, v in vars(cfg).items()}
     result = make_result(
         "P100", params, {"manifest": "processed/manifest.json", "counts": counts},
-        warnings, models=[{"role": "aligner", "name": aligner.name}])
+        warnings=warnings)
     write_json(out / "P100_result.json", result)
     print(f"Done: {counts or 'no pairs found'}, {len(warnings)} warning(s)")
     return result
@@ -125,13 +83,6 @@ def run(cfg: P100Config, aligner: Aligner | None = None) -> dict:
 
 def _relative(cfg: P100Config, path: Path) -> str:
     return path.relative_to(cfg.data_dir).as_posix()
-
-
-def _shrink(image, max_side: int):
-    scale = max_side / max(image.shape[:2])
-    if scale >= 1:
-        return image
-    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
 
 
 def main(argv: list[str] | None = None) -> None:
