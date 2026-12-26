@@ -1,4 +1,5 @@
-"""Stepwise conductor: python -m P100_data_preparation.P100_main --help"""
+# /P100_data_preparation/P100_main.py
+
 import argparse
 from pathlib import Path
 
@@ -10,25 +11,36 @@ from P000_common.domain import make_result, warning
 from P000_common.io import read_image, write_image, write_json
 
 from . import domain, io
-from .config import P100Config
+from .config import DATASETS, OFFICIAL_SPLITS, P100Config
 
-def prepare_gopro(cfg: P100Config, warnings: list) -> list[dict]:
-    records, unpaired = io.discover_gopro(cfg.data_dir / "raw" / "gopro")
+def prepare_image_set(cfg: P100Config, name: str, warnings: list) -> list[dict]:
+    root = (cfg.dblur_dir or cfg.data_dir / "raw" / "DBlur") / name
+    records, unpaired = io.discover_image_set(root, cfg.block_size)
     warnings += [warning(codes.W_UNPAIRED_FILE, str(p)) for p in unpaired]
     if not records:
-        warnings.append(warning(codes.W_EMPTY_SOURCE, "gopro"))
+        warnings.append(warning(codes.W_EMPTY_SOURCE, name))
         return []
-    records = io.spread_limit(records, cfg.gopro_limit)
-    train_scenes = [r["scene"] for r in records if r["official"] == "train"]
-    split_of = domain.split_scenes(train_scenes, cfg.val_fraction, cfg.seed)
-    if len(set(train_scenes)) == 1:
-        warnings.append(warning(codes.W_TOO_FEW_SCENES, "gopro: no validation split"))
-    return [{
-        "id": f"gopro/{r['official']}/{r['scene']}/{r['stem']}",
-        "source": "gopro", "scene": r["scene"],
-        "split": "test" if r["official"] == "test" else split_of[r["scene"]],
-        "blur": _relative(cfg, r["blur"]), "sharp": _relative(cfg, r["sharp"]),
-    } for r in records]
+    records = io.spread_limit(records, cfg.image_set_limit)
+
+    # Use the official validation folder if there is one, else carve it from train
+    split_of = {}
+    if not any(r["official"] == "validation" for r in records):
+        blocks = [r["block"] for r in records if r["official"] == "train"]
+        split_of = domain.split_scenes(blocks, cfg.val_fraction, cfg.seed)
+        if len(set(blocks)) == 1:
+            warnings.append(warning(codes.W_TOO_FEW_SCENES, f"{name}: no validation split"))
+
+    entries = []
+    for r in records:
+        split = OFFICIAL_SPLITS[r["official"]]
+        if split == "train":
+            split = split_of.get(r["block"], "train")
+        entries.append({
+            "id": f"{name}/{r['official']}/{r['stem']}",
+            "source": name, "scene": r["block"], "split": split,
+            "blur": _relative(cfg, r["blur"]), "sharp": _relative(cfg, r["sharp"]),
+        })
+    return entries
 
 
 def prepare_synthetic(cfg: P100Config, warnings: list) -> list[dict]:
@@ -61,8 +73,11 @@ def prepare_synthetic(cfg: P100Config, warnings: list) -> list[dict]:
 
 def run(cfg: P100Config) -> dict:
     warnings: list = []
-    print("Step 1/3: GoPro pairs")
-    entries = prepare_gopro(cfg, warnings)
+    print("Step 1/3: paired image sets")
+    entries = []
+    for name in cfg.image_sets:
+        entries += prepare_image_set(cfg, name, warnings)
+
     print("Step 2/3: synthetic blur")
     entries += prepare_synthetic(cfg, warnings)
     print("Step 3/3: manifest and result")
@@ -82,17 +97,27 @@ def run(cfg: P100Config) -> dict:
 
 
 def _relative(cfg: P100Config, path: Path) -> str:
-    return path.relative_to(cfg.data_dir).as_posix()
+    if path.is_relative_to(cfg.data_dir):
+        return path.relative_to(cfg.data_dir).as_posix
+    return path.relative_to().as_posix()
 
 
 def main(argv: list[str] | None = None) -> None:
     default = P100Config()
     parser = argparse.ArgumentParser(description="P100 data preparation")
     parser.add_argument("--data-dir", type=Path, default=default.data_dir)
+    parser.add_argument("--dblur-dir", type=Path, default=None)
+    parser.add_argument("--image-set", action="append", choices=DATASETS,
+                        help="repeat to choose several; default is all")
+    parser.add_argument("--image-set-limit", type=int, default=None)
     parser.add_argument("--seed", type=int, default=default.seed)
-    parser.add_argument("--gopro-limit", type=int, default=None)
     args = parser.parse_args(argv)
-    run(P100Config(data_dir=args.data_dir, seed=args.seed, gopro_limit=args.gopro_limit))
+    run(P100Config(
+        data_dir=args.data_dir, 
+        dblur_dir=args.dblur_dir,
+        seed=args.seed, 
+        image_set_limit=args.image_set_limit,
+        image_sets=tuple(args.image_set or DATASETS)))
 
 
 if __name__ == "__main__":
